@@ -1,0 +1,265 @@
+/// Tests of the bridge to ONNX Runtime. The models are a few dozen bytes each, encoded by hand: GOOD has
+/// an input "x" of [1, n] and the outputs "double" (x + x) and "same" (x), FIVE reshapes its input to 5
+/// values, INTS works on integers and TWO has two inputs.
+namespace onnx
+
+const GOOD_MODEL: [u8; 127] = [
+    0x08, 0x08, 0x3a, 0x77, 0x0a, 0x13, 0x0a, 0x01, 0x78, 0x0a, 0x01, 0x78, 0x12, 0x06, 0x64, 0x6f,
+    0x75, 0x62, 0x6c, 0x65, 0x22, 0x03, 0x41, 0x64, 0x64, 0x0a, 0x13, 0x0a, 0x01, 0x78, 0x12, 0x04,
+    0x73, 0x61, 0x6d, 0x65, 0x22, 0x08, 0x49, 0x64, 0x65, 0x6e, 0x74, 0x69, 0x74, 0x79, 0x12, 0x01,
+    0x67, 0x5a, 0x14, 0x0a, 0x01, 0x78, 0x12, 0x0f, 0x0a, 0x0d, 0x08, 0x01, 0x12, 0x09, 0x0a, 0x02,
+    0x08, 0x01, 0x0a, 0x03, 0x12, 0x01, 0x6e, 0x62, 0x19, 0x0a, 0x06, 0x64, 0x6f, 0x75, 0x62, 0x6c,
+    0x65, 0x12, 0x0f, 0x0a, 0x0d, 0x08, 0x01, 0x12, 0x09, 0x0a, 0x02, 0x08, 0x01, 0x0a, 0x03, 0x12,
+    0x01, 0x6e, 0x62, 0x17, 0x0a, 0x04, 0x73, 0x61, 0x6d, 0x65, 0x12, 0x0f, 0x0a, 0x0d, 0x08, 0x01,
+    0x12, 0x09, 0x0a, 0x02, 0x08, 0x01, 0x0a, 0x03, 0x12, 0x01, 0x6e, 0x42, 0x02, 0x10, 0x0d
+]
+
+const FIVE_MODEL: [u8; 89] = [
+    0x08, 0x08, 0x3a, 0x51, 0x0a, 0x12, 0x0a, 0x01, 0x78, 0x0a, 0x01, 0x73, 0x12, 0x01, 0x79, 0x22,
+    0x07, 0x52, 0x65, 0x73, 0x68, 0x61, 0x70, 0x65, 0x12, 0x01, 0x67, 0x2a, 0x11, 0x08, 0x01, 0x10,
+    0x07, 0x4a, 0x08, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x42, 0x01, 0x73, 0x5a, 0x14,
+    0x0a, 0x01, 0x78, 0x12, 0x0f, 0x0a, 0x0d, 0x08, 0x01, 0x12, 0x09, 0x0a, 0x02, 0x08, 0x01, 0x0a,
+    0x03, 0x12, 0x01, 0x6e, 0x62, 0x0f, 0x0a, 0x01, 0x79, 0x12, 0x0a, 0x0a, 0x08, 0x08, 0x01, 0x12,
+    0x04, 0x0a, 0x02, 0x08, 0x05, 0x42, 0x02, 0x10, 0x0d
+]
+
+const INTS_MODEL: [u8; 63] = [
+    0x08, 0x08, 0x3a, 0x37, 0x0a, 0x10, 0x0a, 0x01, 0x78, 0x12, 0x01, 0x79, 0x22, 0x08, 0x49, 0x64,
+    0x65, 0x6e, 0x74, 0x69, 0x74, 0x79, 0x12, 0x01, 0x67, 0x5a, 0x0f, 0x0a, 0x01, 0x78, 0x12, 0x0a,
+    0x0a, 0x08, 0x08, 0x07, 0x12, 0x04, 0x0a, 0x02, 0x08, 0x02, 0x62, 0x0f, 0x0a, 0x01, 0x79, 0x12,
+    0x0a, 0x0a, 0x08, 0x08, 0x07, 0x12, 0x04, 0x0a, 0x02, 0x08, 0x02, 0x42, 0x02, 0x10, 0x0d
+]
+
+const TWO_MODEL: [u8; 78] = [
+    0x08, 0x08, 0x3a, 0x46, 0x0a, 0x0e, 0x0a, 0x01, 0x61, 0x0a, 0x01, 0x62, 0x12, 0x01, 0x79, 0x22,
+    0x03, 0x41, 0x64, 0x64, 0x12, 0x01, 0x67, 0x5a, 0x0f, 0x0a, 0x01, 0x61, 0x12, 0x0a, 0x0a, 0x08,
+    0x08, 0x01, 0x12, 0x04, 0x0a, 0x02, 0x08, 0x02, 0x5a, 0x0f, 0x0a, 0x01, 0x62, 0x12, 0x0a, 0x0a,
+    0x08, 0x08, 0x01, 0x12, 0x04, 0x0a, 0x02, 0x08, 0x02, 0x62, 0x0f, 0x0a, 0x01, 0x79, 0x12, 0x0a,
+    0x0a, 0x08, 0x08, 0x01, 0x12, 0x04, 0x0a, 0x02, 0x08, 0x02, 0x42, 0x02, 0x10, 0x0d
+]
+
+priv fn options(backend: Backend) -> Options {
+    Options { library: "", backend: backend, threads: 1 }
+}
+
+priv fn contains(text: str, part: str) -> bool {
+    std.bytes.find(text, 0u64, text.len(), part) < text.len()
+}
+
+/// Opens `bytes` as a model file and returns the message of the failure, or "" when it opened.
+priv fn refusal(bytes: [u8], opts: Options) -> str needs { Native, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let dir: std.r#test.TempDir = std.r#test.TempDir.with_prefix("onnx")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let path: str = dir.join("model.onnx")?
+    std.sys.Fs.write(path, bytes.to_vec())?
+    try {
+        let session: Session = open(path, opts)?
+        close(move session)
+        ""
+    } catch {
+        Error { message } => message
+    }
+}
+
+test "a model reports its ports and runs into reused buffers" {
+    provide { Native, std.sys.Host } {
+        let dir: std.r#test.TempDir = std.r#test.TempDir.with_prefix("onnx")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path: str = dir.join("good.onnx")?
+        std.sys.Fs.write(path, GOOD_MODEL.to_vec())?
+        let session: Session = open(path, options(Backend.Cpu))?
+        defer close(move session)
+        assert backend(session) is .Cpu
+
+        let x: Port = input(session)
+        assert x.name == "x"
+        assert x.dims.len() == 2u64 && x.dims[0] == 1i64 && x.dims[1] == -1i64
+        assert output_count(session) == 2u64
+        let .Some(second) = output(session, 1u64) else { assert false; return }
+        assert second.name == "same"
+        assert output(session, 2u64) is .None
+        assert result_shape(session, 0u64) is .None
+
+        let results: Vec<Vec<f32>> = Vec.new()
+        let data: [f32; 3] = [1.0f32, -2.5f32, 4.0f32]
+        let dims: [i64; 2] = [1i64, 3i64]
+        run(mut session, data, dims, mut results)?
+        assert results.len() == 2u64
+        assert results[0].len() == 3u64 && results[1].len() == 3u64
+        assert results[0][0] == 2.0f32 && results[0][1] == -5.0f32 && results[0][2] == 8.0f32
+        assert results[1][1] == -2.5f32
+        let .Some(shape) = result_shape(session, 0u64) else { assert false; return }
+        assert shape.len() == 2u64 && shape[1] == 3i64
+
+        // The next run has another length, then the first length again.
+        let longer: [f32; 5] = [1.0f32, 1.0f32, 1.0f32, 1.0f32, 7.0f32]
+        let long_dims: [i64; 2] = [1i64, 5i64]
+        run(mut session, longer, long_dims, mut results)?
+        assert results[0].len() == 5u64 && results[0][4] == 14.0f32
+        run(mut session, data, dims, mut results)?
+        assert results[0].len() == 3u64 && results[1][2] == 4.0f32
+    }
+}
+
+priv fn run_refusal(mut session: Session, data: [f32], dims: [i64]) -> str needs { Native } {
+    let results: Vec<Vec<f32>> = Vec.new()
+    try {
+        run(mut session, data, dims, mut results)?
+        ""
+    } catch {
+        Error { message } => message
+    }
+}
+
+test "a wrong shape is a failure and the model still runs afterwards" {
+    provide { Native, std.sys.Host } {
+        let dir: std.r#test.TempDir = std.r#test.TempDir.with_prefix("onnx")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path: str = dir.join("five.onnx")?
+        std.sys.Fs.write(path, FIVE_MODEL.to_vec())?
+        let session: Session = open(path, options(Backend.Cpu))?
+        defer close(move session)
+
+        let data: [f32; 5] = [1.0f32, 2.0f32, 3.0f32, 4.0f32, 5.0f32]
+        let none: [f32; 0] = []
+        let rank: [i64; 1] = [5i64]
+        let rows: [i64; 2] = [5i64, 1i64]
+        let short: [i64; 2] = [1i64, 4i64]
+        let empty: [i64; 2] = [1i64, 0i64]
+        let negative: [i64; 2] = [1i64, -5i64]
+        let huge: [i64; 2] = [1i64, 4_611_686_018_427_387_904i64]
+        let deep: [i64; 9] = [1i64; 9]
+        let right: [i64; 2] = [1i64, 5i64]
+        assert contains(run_refusal(mut session, data, rank), "dimensions")
+        assert contains(run_refusal(mut session, data, rows), "the model wants")
+        assert contains(run_refusal(mut session, data, short), "got 5")
+        assert contains(run_refusal(mut session, none, empty), "dimension 1")
+        assert contains(run_refusal(mut session, data, negative), "dimension 1")
+        assert contains(run_refusal(mut session, data, huge), "too large")
+        assert contains(run_refusal(mut session, data, deep), "8 dimensions")
+        // The shape fits the declared input, but the model itself cannot reshape 4 values into 5.
+        let four: [f32; 4] = [1.0f32; 4]
+        assert run_refusal(mut session, four, short) != ""
+        assert result_shape(session, 0u64) is .None
+        assert run_refusal(mut session, data, right) == ""
+    }
+}
+
+test "files that are not usable models are refused with a message" {
+    provide { Native, std.sys.Host } {
+        let none: [u8; 0] = []
+        assert refusal(none, options(Backend.Cpu))? != ""
+        let garbage: [u8; 64] = [0xffu8; 64]
+        assert refusal(garbage, options(Backend.Cpu))? != ""
+        // Every truncation of a good model.
+        for len in 0u64..GOOD_MODEL.len() {
+            assert refusal(GOOD_MODEL[0u64..len], options(Backend.Cpu))? != ""
+        }
+        assert contains(refusal(INTS_MODEL, options(Backend.Cpu))?, "floating point")
+        assert contains(refusal(TWO_MODEL, options(Backend.Cpu))?, "one input")
+        assert refusal(GOOD_MODEL, options(Backend.Cpu))? == ""
+    }
+}
+
+test "a model file that does not exist, and an unusable path" {
+    provide { Native } {
+        for path in ["/nonexistent/model.onnx", "", "a\0b"] {
+            let message: str = try {
+                let session: Session = open(path, options(Backend.Cpu))?
+                close(move session)
+                ""
+            } catch {
+                Error { message } => message
+            }
+            assert message != ""
+        }
+    }
+}
+
+test "a library that cannot be loaded is reported" {
+    provide { Native, std.sys.Host } {
+        let opts: Options = Options { library: "/nonexistent/libonnxruntime.so", backend: Backend.Cpu, threads: 1 }
+        let message: str = refusal(GOOD_MODEL, opts)?
+        // Which of the two depends on whether another test has loaded the real library already.
+        assert contains(message, "/nonexistent/") || contains(message, "already loaded")
+    }
+}
+
+@target(os: "macos")
+test "Auto and CoreML open a model and give the same result" {
+    provide { Native, std.sys.Host } {
+        let dir: std.r#test.TempDir = std.r#test.TempDir.with_prefix("onnx")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path: str = dir.join("good.onnx")?
+        std.sys.Fs.write(path, GOOD_MODEL.to_vec())?
+        let data: [f32; 3] = [1.0f32, 2.0f32, 3.0f32]
+        let dims: [i64; 2] = [1i64, 3i64]
+        for wanted in [Backend.Auto, Backend.CoreMl] {
+            try {
+                let session: Session = open(path, options(wanted))?
+                defer close(move session)
+                if wanted is .CoreMl { assert backend(session) is .CoreMl }
+                let results: Vec<Vec<f32>> = Vec.new()
+                run(mut session, data, dims, mut results)?
+                assert results[0] == [2.0f32, 4.0f32, 6.0f32] && results[1] == data
+            } catch {
+                Error { message } => { dbg(message); assert false }
+            }
+        }
+    }
+}
+
+@target(os: "linux")
+test "Auto runs the model on the processor and an explicit CoreML request reports the missing backend" {
+    provide { Native, std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("onnx")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("good.onnx")?
+        std.sys.Fs.write(path, GOOD_MODEL.to_vec())?
+        let session = open(path, options(Backend.Auto))?
+        defer close(move session)
+        assert backend(session) is .Cpu
+        let results: Vec<Vec<f32>> = []
+        let data = [1.0f32, 2.0f32, 3.0f32]
+        run(mut session, data, [1i64, 3i64], mut results)?
+        assert results[0] == [2.0f32, 4.0f32, 6.0f32] && results[1] == data
+        assert contains(refusal(GOOD_MODEL, options(Backend.CoreMl))?, "no CoreML support")
+    }
+}
+
+priv fn results_of(path: str, wanted: Backend, data: [f32], dims: [i64]) -> Vec<Vec<f32>> needs { Native } fails { Error } {
+    let session: Session = open(path, options(wanted))?
+    let results: Vec<Vec<f32>> = Vec.new()
+    let done = try run(mut session, data, dims, mut results)
+    close(move session)
+    if move done is .Err(e) { fail e }
+    results
+}
+
+// Needs the environment variable ONNX_MODELS, the folder with rtmdet-tiny.onnx; passes without doing
+// anything when it is not set.
+@target(os: "macos")
+test "CoreML calculates the detector as the processor does" {
+    provide { Native, std.sys.Host } {
+        let folder = std.sys.Env.var("ONNX_MODELS") ?? ""
+        if folder == "" { return }
+        let data: Vec<f32> = Vec.filled<f32>(3 * 640 * 640, 0.0f32)
+        for i in 0..data.len() { data[i] = (i * 7919 % 511).to_f32() / 128.0f32 - 2.0f32 }
+        let dims: [i64; 4] = [1i64, 3i64, 640i64, 640i64]
+        try {
+            let expected = results_of("$folder/rtmdet-tiny.onnx", Backend.Cpu, data, dims)?
+            let found = results_of("$folder/rtmdet-tiny.onnx", Backend.CoreMl, data, dims)?
+            assert found.len() == expected.len()
+            let worst = 0.0f32
+            for k in 0..found.len() {
+                assert found[k].len() == expected[k].len()
+                for i in 0..found[k].len() { worst = std.num.max(worst, (found[k][i] - expected[k][i]).abs()) }
+            }
+            // Box edges are in pixels.
+            dbg(worst)
+            assert worst < 0.5f32
+        } catch {
+            Error { message } => { dbg(message); assert false }
+        }
+    }
+}

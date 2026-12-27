@@ -1,0 +1,173 @@
+/// Runs ONNX models.
+///
+/// ONNX Runtime is not linked: `open` loads it, so a program without it starts and gets an `Error` that
+/// says what is missing. Models have one input and up to 64 outputs, all of 32-bit floating point.
+namespace onnx
+
+/// The functions of `shim.c`.
+pub shareable extern service Native {
+    fn open(model: [u8], library: [u8], backend: i32, threads: i32, mut error: [u8]) -> u64 = "blood_onnx_open";
+    fn close(handle: u64) = "blood_onnx_close";
+    fn backend(handle: u64) -> i32 = "blood_onnx_backend";
+    fn outputs(handle: u64) -> i32 = "blood_onnx_outputs";
+    fn name(handle: u64, which: i32, index: u32, mut out: [u8]) -> i32 = "blood_onnx_name";
+    fn shape(handle: u64, which: i32, index: u32, mut dims: [i64]) -> i32 = "blood_onnx_shape";
+    fn run(handle: u64, data: [f32], dims: [i64], mut error: [u8]) -> i32 = "blood_onnx_run";
+    fn count(handle: u64, index: u32) -> i64 = "blood_onnx_count";
+    fn copy(handle: u64, index: u32, mut out: [f32]) -> i32 = "blood_onnx_copy";
+}
+
+/// The most values one output may have; a model that returns more is refused.
+pub const MAX_VALUES: u64 = 16_777_216
+
+/// The most dimensions of a tensor.
+pub const MAX_RANK: u64 = 8
+
+/// Where a model runs.
+@derive(Copy, Eq)
+pub enum Backend {
+    /// CoreML on macOS when it takes the model, the processor otherwise.
+    Auto
+    /// The processor.
+    Cpu
+    /// Apple's CoreML, with the processor for the operations it lacks. macOS only.
+    CoreMl
+}
+
+/// How to open a model.
+pub struct Options {
+    /// The ONNX Runtime library to load; empty for the usual places.
+    pub library: str
+    pub backend: Backend
+    /// Threads that one run may use, at most 64; 0 leaves the choice to the runtime.
+    pub threads: u32
+}
+
+/// The usual places, `Backend.Auto` and two threads.
+pub fn defaults() -> Options {
+    Options { library: "", backend: Backend.Auto, threads: 2 }
+}
+
+/// Why a model did not open or run.
+pub struct Error {
+    /// What the runtime or the bridge said.
+    pub message: str
+}
+
+/// The name and shape of an input or output.
+pub struct Port {
+    pub name: str
+    /// The size of each dimension; -1 where the model leaves it open.
+    pub dims: Vec<i64>
+}
+
+/// An open model. It must be given to `close`.
+pub linear struct Session {
+    priv handle: u64
+}
+
+/// The buffer that C wrote a NUL-terminated message into, as text.
+priv fn message(buffer: [u8]) -> str {
+    let len: u64 = 0u64
+    while len < buffer.len() && buffer[len] != 0u8 { len += 1 }
+    std.text.from_utf8_lossy(buffer[0u64..len])
+}
+
+priv fn code(backend: Backend) -> i32 {
+    match backend {
+        Backend.Auto => 0i32
+        Backend.Cpu => 1i32
+        Backend.CoreMl => 2i32
+    }
+}
+
+/// Loads the model in the file at `path`.
+pub fn open(path: str, options: Options) -> Session needs { Native } fails { Error } {
+    let error: [u8; 512] = [0u8; 512]
+    let threads: i32 = std.num.min(options.threads, 64u32).to_i32()
+    let handle: u64 = Native.open(path, options.library, code(options.backend), threads, mut error)
+    if handle == 0u64 { fail Error { message: message(error) } }
+    Session { handle: handle }
+}
+
+/// Releases the model and the results it holds.
+pub fn close(move session: Session) needs { Native } {
+    let Session { handle } = move session
+    Native.close(handle)
+}
+
+/// Where the model runs: `Backend.Cpu` or `Backend.CoreMl`, never `Backend.Auto`.
+pub fn backend(session: Session) -> Backend needs { Native } {
+    if Native.backend(session.handle) == 2i32 { Backend.CoreMl } else { Backend.Cpu }
+}
+
+priv fn port(handle: u64, which: i32, index: u32) -> Option<Port> needs { Native } {
+    let dims: [i64; 8] = [0i64; 8]
+    let rank: i32 = Native.shape(handle, which, index, mut dims)
+    if rank < 0i32 { return .None }
+    let out: Port = Port { name: "", dims: Vec.new() }
+    for i in 0u64..rank.to_u64() { out.dims.push(dims[i]) }
+    let name: [u8; 256] = [0u8; 256]
+    let len: i32 = Native.name(handle, which, index, mut name)
+    if len > 0i32 {
+        out.name = std.text.from_utf8_lossy(name[0u64..std.num.min(len.to_u64(), 256u64)])
+    }
+    .Some(out)
+}
+
+/// The input of the model.
+pub fn input(session: Session) -> Port needs { Native } {
+    match port(session.handle, 0i32, 0u32) {
+        .Some(found) => found
+        .None => Port { name: "", dims: Vec.new() }
+    }
+}
+
+/// How many outputs the model has.
+pub fn output_count(session: Session) -> u64 needs { Native } {
+    std.num.max(Native.outputs(session.handle), 0i32).to_u64()
+}
+
+/// Output `index` as the model declares it.
+pub fn output(session: Session, index: u64) -> Option<Port> needs { Native } {
+    if index >= output_count(session) { return .None }
+    port(session.handle, 1i32, index.to_u32())
+}
+
+/// The shape that output `index` had in the last run; `.None` when there was none.
+pub fn result_shape(session: Session, index: u64) -> Option<Vec<i64>> needs { Native } {
+    if index >= output_count(session) || Native.count(session.handle, index.to_u32()) < 0i64 { return .None }
+    match port(session.handle, 2i32, index.to_u32()) {
+        .Some(found) => {
+            let Port { name, dims } = move found
+            .Some(move dims)
+        }
+        .None => .None
+    }
+}
+
+/// Runs the model on `data`, shaped `dims`, and writes output `i` into `results[i]`.
+///
+/// `data` is only borrowed for the call. `results` gets one buffer per output; a buffer that already has
+/// the right length is written in place, so a caller that keeps `results` allocates nothing per run.
+/// After a failure `results` holds nothing to use.
+pub fn run(mut session: Session, data: [f32], dims: [i64], mut results: Vec<Vec<f32>>) needs { Native } fails { Error } {
+    if dims.len() > MAX_RANK { fail Error { message: "the input has more than 8 dimensions" } }
+    let error: [u8; 512] = [0u8; 512]
+    if Native.run(session.handle, data, dims, mut error) != 1i32 { fail Error { message: message(error) } }
+    let outputs: u64 = output_count(session)
+    while results.len() < outputs { results.push(Vec.new()) }
+    results.truncate(outputs)
+    for i in 0u64..outputs {
+        let count: i64 = Native.count(session.handle, i.to_u32())
+        if count < 0i64 || count.to_u64() > MAX_VALUES {
+            fail Error { message: "the model returned an output that is too large" }
+        }
+        let want: u64 = count.to_u64()
+        if results[i].len() > want { results[i].truncate(want) }
+        while results[i].len() < want { results[i].push(0.0f32) }
+        if Native.copy(session.handle, i.to_u32(), mut results[i].view_of_mut()) != 1i32 {
+            fail Error { message: "the result of the model could not be read" }
+        }
+    }
+}

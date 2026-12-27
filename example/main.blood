@@ -1,0 +1,16 @@
+namespace example
+
+fn main() needs { std.sys.Stdio } fails { onnx.Error, std.sys.IoError } {
+    provide { onnx.Native } {
+        let options = onnx.Options { library: "", backend: .Cpu, threads: 1 }
+        let session = onnx.open("double.onnx", options)?
+        defer onnx.close(move session)
+        let data: [f32; 3] = [1.0f32, -2.5f32, 4.0f32]
+        let dims: [i64; 2] = [1i64, 3i64]
+        let results: Vec<Vec<f32>> = Vec.new()
+        onnx.run(mut session, data, dims, mut results)?
+        if results.len() == 2 && results[0].len() == 3 && results[0][1] == -5.0f32 {
+            std.sys.Stdio.write_out("double(-2.5) = -5\n")?
+        }
+    }
+}
