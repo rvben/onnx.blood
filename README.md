@@ -40,6 +40,16 @@ double(-2.5) = -5
 checks the current commit in a separate project. After a release, `make installed`
 installs the tagged dependency in an empty package cache and checks its output.
 
+## Related Blood libraries
+
+- [vision.blood](https://github.com/rvben/vision.blood) Prepare images for detection, measure motion and track objects.
+- [h264.blood](https://github.com/rvben/h264.blood) Decode progressive H.264 video into YCbCr planes in pure Blood.
+- [rtsp.blood](https://github.com/rvben/rtsp.blood) Negotiate camera streams and parse RTSP, SDP and RTP packets.
+- [onvif.blood](https://github.com/rvben/onvif.blood) Discover cameras, request stream URLs and control pan, tilt and zoom.
+- [mqtt.blood](https://github.com/rvben/mqtt.blood) Publish events and subscribe to commands over MQTT 3.1.1.
+- [bitstream.blood](https://github.com/rvben/bitstream.blood) Read H.264 and H.265 picture headers for hardware decoding.
+- [rtc.blood](https://github.com/rvben/rtc.blood) Send media over WebRTC with an experimental transport.
+
 ## License
 
 [MIT](LICENSE). See [NOTICE](NOTICE) for the ONNX Runtime declarations.
