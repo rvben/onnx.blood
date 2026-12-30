@@ -40,6 +40,19 @@ double(-2.5) = -5
 checks the current commit in a separate project. After a release, `make installed`
 installs the tagged dependency in an empty package cache and checks its output.
 
+## Try another compiler
+
+From the repository root, run the checks and [example](example/main.blood)
+with a specific Blood executable. Use an absolute path to the unpacked compiler.
+
+```sh
+make compat BLOOD=/path/to/blood
+```
+
+The target prints the compiler version, ignores workspace toolchain pins for this
+run and reruns the tests without cached verdicts.
+Install ONNX Runtime first so the tests and example can load its shared library.
+
 ## Related Blood libraries
 
 - [vision.blood](https://github.com/rvben/vision.blood) Prepare images for detection, measure motion and track objects.

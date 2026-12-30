@@ -28,3 +28,11 @@ ORT_INCLUDE ?= /opt/homebrew/opt/onnxruntime/include/onnxruntime
 .PHONY: check-api
 check-api:
 	$(CC) -std=c11 -fsyntax-only -Werror -I"$(ORT_INCLUDE)" check_api.c
+
+# Exercise the selected compiler even when the workspace pins a different version.
+.PHONY: compat
+compat: export BLOOD_TOOLCHAIN := local
+compat: export BLOOD_NO_VERDICT_CACHE := 1
+compat:
+	$(BLOOD) --version
+	$(MAKE) -j1 check
